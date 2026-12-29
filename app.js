@@ -19,14 +19,18 @@ function read(k,fallback){try{let r=localStorage.getItem(k);if(r!==null)return J
 function key(s){return TEST?`restplay-v4-demo-${s}`:`restplay-v2-${cfg?.projectId}-${s}`}
 let orders={},catalog={},cart=[],pending=null,uid='',station='',panel='',tab='open',target='',choice='',pin='',error='',banner='',fatal='';
 let ready=false,busy=false,online=TEST,screen='gate',page=0,allowed=false,api,db,staffDB,staffAuth,authLib,adminOK=false,templates,autoTimer,bannerTimer,lastPanel='',assignment='',unwatchStaff=[],offStock,forceLock=!!document.body.dataset.locked || (TEST && location.hash==='#admin');
-let kitchenOnly=forceLock;
+// PIN protects only the local settings UI. Firebase rules authorize every privileged write.
+const LOCAL_PIN=String(window.CAFE_ADMIN_PIN??'1234');
+let kitchenOnly=forceLock||read(key('kitchen-role'),false)===true;
+if(kitchenOnly)forceLock=true;
+let accountNext=null,staffVerified=false,revoking=false,staffConnection=false;
 const staff=()=>screen==='kitchen'&&adminOK;
 const sold=k=>!!(catalog[k]||k==='mallow'&&catalog.cocoa);
 const sorted=()=>Object.values(orders).sort((a,b)=>a.created-b.created||a.seq-b.seq);
 let confirmRev=-1,staffOnline=TEST,stockReady=TEST,ordersReady=TEST;
 const revision=o=>o?.rev||0;
 const closed=o=>['done','cancelled'].includes(o.stage);
-const connected=()=>online&&(!staff()||(staffOnline&&stockReady&&ordersReady));
+const connected=()=>online&&(!staff()||(staffOnline&&staffVerified&&staffConnection&&stockReady&&ordersReady));
 const active=()=>sorted().filter(o=>!closed(o));
 const lane=s=>active().filter(o=>o.station===s);
 const doneCount=o=>o.items.filter(i=>i.done).length;
@@ -60,9 +64,9 @@ function setHeight(h){scene.setAttribute('height',String(Math.ceil(h)));scene.se
 function gate(base){
  const g=modalLayer('gate');
  if(fatal){txt(g,'title','연결 확인');txt(g,'info',fatal);txt(g,'submit','다시 시도');relabel(btn(g,'settings'),'reload','다시 시도')}
- else if(!TEST&&(!cfg||!window.CAFE_STAFF_EMAIL)){txt(g,'title','카페 연결 준비');txt(g,'info','압축을 풀고 setup.html을 먼저 열어 주세요.');txt(g,'submit','설정 안내');relabel(btn(g,'settings'),'setup','설정 안내')}
+ else if(!TEST&&!cfg){txt(g,'title','카페 연결 준비');txt(g,'info','압축을 풀고 setup.html을 먼저 열어 주세요.');txt(g,'submit','설정 안내');relabel(btn(g,'settings'),'setup','설정 안내')}
  else if(!ready){txt(g,'title','연결 중');txt(g,'submit','잠시만 기다려 주세요');enable(btn(g,'settings'),false)}
- else{txt(g,'title',forceLock?'관리자 인증':'주문 기기 설정');txt(g,'info','쉬어가; 놀다가');enable(btn(g,'settings'),online)}
+ else{txt(g,'title',kitchenOnly?'제조용 기기 인증':forceLock?'관리자 인증':'주문 기기 설정');txt(g,'info','쉬어가; 놀다가');enable(btn(g,'settings'),ready)}
  base.append(g)
 }
 
@@ -95,7 +99,7 @@ function drawPopup(box){
  if(panel==='totals'){
   n=drawTotals()
  }else if(panel==='pin'){
-  n=modalLayer('pin');txt(n,'dots','● '.repeat(pin.length).trim());enable(btn(n,'login'),pin.length>0&&!busy&&online);
+  n=modalLayer('pin');txt(n,'dots','● '.repeat(pin.length).trim());enable(btn(n,'login'),pin.length>0&&!busy);
   if(busy)txt(n,'submit','확인 중…')
  }else if(panel==='settings'){
   n=modalLayer('settings');txt(n,'fullText',fullNow()?'화면 축소':'전체화면');btn(n,'full').setAttribute('aria-label',fullLabel());
@@ -354,7 +358,7 @@ function refreshDrawer(){
   byId('orderBadge').hidden=!n;byId('orderBadge').textContent=n;
   byId('stationName').textContent=tableName(station);
   gear.setAttribute('aria-label',tableName(station)+' · 관리자 설정');
-  gear.disabled=!!pending||busy||!online;
+  gear.disabled=!!pending||busy;
   const unavailable=cart.some(sold);
   const note=byId('boothNote');
   note.textContent=unavailable?'품절된 음료의 수량을 0으로 줄여 주세요.':
@@ -472,7 +476,7 @@ window.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&!panel&&drawerOpen){e.preventDefault();closeDrawer()}
   if(e.key!=='Tab'||(!panel&&!drawerOpen))return;
   const root=panel?(overlay.hidden?scene:overlay):dock;
-  const choices=[...root.querySelectorAll('button:enabled,[tabindex="0"]')].filter(el=>!el.closest('[inert],[hidden],[display=none],.blocked')&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');
+  const choices=[...root.querySelectorAll('button:enabled,input:enabled,[tabindex="0"]')].filter(el=>!el.closest('[inert],[hidden],[display=none],.blocked')&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');
   if(!choices.length)return;
   const index=choices.indexOf(document.activeElement);
   if(index<0||(!e.shiftKey&&index===choices.length-1)||(e.shiftKey&&index===0)){
@@ -488,7 +492,7 @@ function render(){
  for(const el of scene.querySelectorAll(':scope > g'))el.remove();
  setHeight(H());
  const base=group(scene);
- const paperOpen=['review','cancel'].includes(panel);
+ const paperOpen=['review','cancel','account'].includes(panel);
  scene.classList.toggle('guest',guest());
  syncGuest();
  surface.classList.remove('blocked');surface.hidden=!staff();surface.inert=!!panel||busy;
@@ -501,7 +505,7 @@ function render(){
  if(panel){
   base.setAttribute('aria-hidden','true');base.classList.add('blocked');
   base.querySelectorAll('[data-do]').forEach(el=>el.setAttribute('tabindex','-1'));
-  if(paperOpen)activeArea=drawReview();else{
+  if(paperOpen)activeArea=panel==='account'?drawAccount():drawReview();else{
   const box=move(group(scene),0,y),veil=document.createElementNS(NS,'rect');
   veil.setAttribute('width',W());veil.setAttribute('height',H());veil.setAttribute('fill','var(--navy)');veil.setAttribute('opacity','.59');
   veil.dataset.do='back';
@@ -512,7 +516,7 @@ function render(){
  }
  }
  lastPanel=panel;
- if(busy)activeArea.classList.add('blocked');
+ activeArea.classList.toggle('blocked',busy);
 
  const notice=(panel? '':banner)||(!guest()&&!TEST&&ready&&(!online||(staff()&&!staffOnline))?'연결이 끊어졌습니다. 다시 연결하는 중입니다.':'');
  if(notice||banner){
@@ -532,6 +536,7 @@ function openPanel(k='',id=''){
  render();
 
  if(['pin','settings','discard'].includes(k))autoTimer=setTimeout(()=>{if(!busy)leaveSettings()},60000);
+ if(k==='account')overlay.querySelector('input')?.focus({preventScroll:true});
  if(!k&&guest()&&drawerOpen)byId('orderClose').focus({preventScroll:true});
 }
 const ref=p=>api.ref(db,p),sref=p=>api.ref(staffDB,p);
@@ -571,7 +576,7 @@ function applyStation(){
   });
 }
 async function cloudStart(){
- if(!cfg||!window.CAFE_STAFF_EMAIL){render();return}
+ if(!cfg){render();return}
  save(key('storage'),1);if(!localOK)throw Error('storage');
  const base='https://www.gstatic.com/firebasejs/13.5.1/';
  const [core,auth,rtdb]=await Promise.all(['app','auth','database'].map(name=>import(base+'firebase-'+name+'.js')));
@@ -579,86 +584,188 @@ async function cloudStart(){
  const app=core.initializeApp(cfg),mgr=core.initializeApp(cfg,'cafe-manager');
  const authClient=auth.getAuth(app);
  await authClient.authStateReady();
- const user=authClient.currentUser|| (await auth.signInAnonymously(authClient)).user;
+ // The customer identity never uses the staff email/password.
+ if(authClient.currentUser&&!authClient.currentUser.isAnonymous)await auth.signOut(authClient);
+ const user=authClient.currentUser||(await auth.signInAnonymously(authClient)).user;
  uid=user.uid;db=api.getDatabase(app);
- staffAuth=auth.initializeAuth(mgr,{persistence:auth.inMemoryPersistence});staffDB=api.getDatabase(mgr);
- api.onValue(ref('.info/connected'),s=>{online=s.val()===true;render();if(online)scheduleSend(0)});
- api.onValue(ref('devices/'+uid),s=>{fatal='';deviceChanged(s.val())},()=>{fatal='데이터베이스 규칙을 확인해 주세요.';render()});
+ // Persist the staff account ONLY for the dedicated kitchen device.
+ staffAuth=auth.initializeAuth(mgr,{persistence:kitchenOnly?auth.browserLocalPersistence:auth.inMemoryPersistence});
+ staffDB=api.getDatabase(mgr);
+ await staffAuth.authStateReady();
+ let restoring=kitchenOnly&&!!staffAuth.currentUser;
+ if(restoring)busy=true;
+ auth.onAuthStateChanged(staffAuth,u=>{
+  if(adminOK&&(!u||u.uid!==verifiedUID))revokeStaff('관리자 로그인이 해제되었어요.');
+ });
+ api.onValue(sref('.info/connected'),s=>{
+  staffConnection=s.val()===true;
+  if(!staffConnection)staffVerified=false;
+  else if(staff()&&online)verifyStaff().then(()=>render()).catch(()=>revokeStaff('관리자 권한을 확인해 주세요.'));
+  render();
+  if(restoring&&staffConnection&&online){restoring=false;restoreKitchen()}
+ });
+ api.onValue(ref('.info/connected'),s=>{
+  online=s.val()===true;
+  if(!online)staffVerified=false;else if(staff()&&staffConnection)verifyStaff().then(()=>render()).catch(()=>revokeStaff('관리자 권한을 확인해 주세요.'));
+  render();if(online)scheduleSend(0);
+  if(restoring&&staffConnection&&online){restoring=false;restoreKitchen()}
+ });
+ api.onValue(ref('devices/'+uid),s=>{
+  fatal='';assignment=valid(s.val())?s.val():'';
+  if(kitchenOnly){if(!restoring&&!staff()&&!busy){ready=true;render()}return}
+  deviceChanged(s.val())
+ },()=>{if(!kitchenOnly){fatal='데이터베이스 규칙을 확인해 주세요.';render()}});
+ if(!restoring&&!staff()) {ready=true;if(kitchenOnly)render()}
+}
+let verifiedUID='';
+async function verifyStaff(){
+ const u=staffAuth?.currentUser;
+ if(!u||u.isAnonymous||!online||!staffConnection)throw Error('unapproved');
+ const ok=(await api.get(sref('admins/'+u.uid))).val();
+ if(ok!==true||staffAuth.currentUser?.uid!==u.uid||!staffConnection)throw Error('unapproved');
+ verifiedUID=u.uid;staffVerified=true;return u;
+}
+async function restoreKitchen(){
+ try{
+  await verifyStaff();
+  enterKitchen();
+ }catch{await revokeStaff('제조용 계정의 관리자 권한을 확인해 주세요.')}
+ finally{busy=false;ready=true;render()}
 }
 async function login(){
- if(!pin||!online||busy)return;
- const value=pin;pin='';error='';busy=true;render();
- try{
-  if(TEST){
-   throw Error('practice disabled');
-  }else{
-   const user=(await authLib.signInWithEmailAndPassword(staffAuth,window.CAFE_STAFF_EMAIL,value)).user;
-   const ok=(await api.get(sref('admins/'+user.uid))).val();
-   if(ok!==true){await authLib.signOut(staffAuth);throw Error('unapproved')}
-
+ if(!pin||busy)return;
+ const value=pin;pin='';
+ if(value!==LOCAL_PIN){error='관리자 번호를 확인해 주세요.';render();return}
+ allowed=true;openPanel('settings');
+}
+// Separate account prompt. Keep the native PIN keypad and device-selection SVGs intact.
+function drawAccount(){
+ let modal=overlay.querySelector('[data-account-form]');
+ if(!modal){
+  overlay.replaceChildren();
+  modal=ui(overlay,'section','check');modal.dataset.accountForm='yes';
+  modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-labelledby','accountTitle');
+  const h=ui(modal,'header','spread');ui(h,'h2','','Firebase 관리자 로그인').id='accountTitle';
+  action(h,'back','×','close',true,'닫기');
+  const form=ui(modal,'form','scroll');form.style.cssText='padding:20px;display:grid;gap:12px';
+  ui(form,'p','','기존 관리자 PIN과 별도의 직원 계정으로 로그인하세요.');
+  for(const [name,type,title] of [['email','email','관리자 이메일'],['password','password','계정 비밀번호']]){
+   const label=ui(form,'label','',title);
+   const input=ui(label,'input','');input.name=name;input.type=type;input.required=true;input.autocomplete=type==='email'?'username':'current-password';
+   input.style.cssText='display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:13px;border:1px solid #dce3e1;border-radius:9px;background:white;color:#171c26;font:inherit';
+   if(name==='email')input.value=window.CAFE_STAFF_EMAIL||'';
   }
-  allowed=true;busy=false;openPanel('settings')
+  const notice=ui(form,'p','warning');notice.dataset.loginError='';notice.setAttribute('role','status');
+  const buttons=ui(form,'div','actions');
+  action(buttons,'back','취소','quiet');
+  const submit=ui(buttons,'button','primary','로그인');submit.type='submit';
+  form.addEventListener('submit',e=>{
+   e.preventDefault();if(busy||panel!=='account')return;
+   const data=new FormData(form);const pw=String(data.get('password')||'');form.elements.password.value='';
+   accountLogin(String(data.get('email')||'').trim(),pw);
+  });
+ }
+ modal.querySelector('[data-login-error]').textContent=error||(!online||!staffConnection?'서버 연결을 기다리고 있어요.':'');
+ modal.querySelectorAll('input,button').forEach(el=>el.disabled=busy||(el.type==='submit'&&(!online||!staffConnection)));
+ return modal
+}
+async function accountLogin(email,password){
+ if(!allowed||!accountNext||busy||!online||!staffConnection||!email||!password)return;
+ busy=true;error='';render();
+ try{
+  await authLib.signInWithEmailAndPassword(staffAuth,email,password);
+  await verifyStaff();
+  const next=accountNext;accountNext=null;busy=false;
+  if(next==='lock'){await lockDeviceAuthorized();return}
+  await changeDevice(next,true,true)
  }catch(e){
+  staffVerified=false;verifiedUID='';
+  await authLib.signOut(staffAuth).catch(()=>{});
   busy=false;
-  error=e.message==='unapproved'?'관리자 UID 등록을 확인해 주세요.':e.code==='auth/too-many-requests'?'잠시 후 다시 시도해 주세요.':e.code==='auth/network-request-failed'?'인터넷 연결을 확인해 주세요.':'관리자 번호를 확인해 주세요.';
-  if(!TEST&&!staff())await authLib.signOut(staffAuth).catch(()=>{});
+  error=e.message==='unapproved'?'Firebase 관리자 권한이 등록되지 않았어요.':e.code==='auth/network-request-failed'?'인터넷 연결을 확인해 주세요.':'직원 계정 또는 비밀번호를 확인해 주세요.';
   render()
  }
 }
-function stopStaff(){
- 
- unwatchStaff.splice(0).forEach(f=>f());adminOK=false;allowed=false;pin='';
- if(!TEST){orders={};return authLib.signOut(staffAuth).catch(()=>{})}
+function askAccount(next){
+ accountNext=next;openPanel('account')
+}
+async function stopStaff(){
+ unwatchStaff.splice(0).forEach(f=>f());adminOK=false;staffVerified=false;verifiedUID='';allowed=false;pin='';accountNext=null;
+ orders={};catalog=guest()?catalog:{};
+ if(staffAuth?.currentUser)await authLib.signOut(staffAuth)
 }
 async function leaveSettings(){
- 
- pin='';allowed=false;
- if(!staff()){
-  if(!TEST&&staffAuth?.currentUser)await authLib.signOut(staffAuth).catch(()=>{});
-  if(!TEST&&station!==assignment)applyStation();
- }
+ pin='';allowed=false;accountNext=null;
+ if(!staff()&&staffAuth?.currentUser)await stopStaff().catch(()=>{});
+ if(!staff()&&!kitchenOnly&&station!==assignment)applyStation();
  openPanel()
 }
 function observeStaff(){
- const stop=()=>{if(adminOK)lockDevice()};
- const adminUID=staffAuth.currentUser.uid;
- staffOnline=stockReady=ordersReady=false;
- unwatchStaff.push(api.onValue(sref('.info/connected'),s=>{staffOnline=s.val()===true;render()}));
- unwatchStaff.push(api.onValue(sref('admins/'+adminUID),s=>{if(s.val()!==true)stop()},stop));
+ const adminUID=verifiedUID;
+ const stop=()=>{if(adminOK)revokeStaff('관리자 권한이 해제되었어요.')};
+ staffOnline=stockReady=ordersReady=staffVerified=false;
+ unwatchStaff.push(api.onValue(sref('.info/connected'),s=>{
+  staffOnline=s.val()===true;
+  if(!staffOnline){staffVerified=false;render()}
+  else verifyStaff().then(()=>{if(adminOK&&verifiedUID===adminUID)render()}).catch(()=>{if(staffConnection&&online)stop()})
+ }));
+ unwatchStaff.push(api.onValue(sref('admins/'+adminUID),s=>{
+  if(s.val()!==true)stop();else if(staffConnection&&online)verifyStaff().then(()=>render()).catch(()=>{if(staffConnection&&online)stop()})
+ },stop));
  unwatchStaff.push(api.onValue(sref('sold'),s=>{catalog=s.val()||{};stockReady=true;render()},stop));
  unwatchStaff.push(api.onValue(sref('orders'),s=>{orders=s.val()||{};ordersReady=true;render()},stop));
 }
-async function lockDevice(){
- busy=true;screen='gate';cart=[];forceLock=true;pin='';station='';ready=true;
+function enterKitchen(){
  if(offStock){offStock();offStock=null}
- await stopStaff();busy=false;openPanel();window.scrollTo(0,0)
+ kitchenOnly=true;forceLock=false;save(key('kitchen-role'),true);
+ allowed=false;pin='';cart=[];orders={};assignment='';station='';screen='kitchen';ready=true;adminOK=true;
+ unwatchStaff.splice(0).forEach(f=>f());observeStaff();openPanel()
 }
-async function changeDevice(next,confirmed=false){
- if(!allowed||busy||!connected()||pending)return;
- if(next!=='kitchen'&&(!valid(next)||kitchenOnly))return;
- if(next===station&&guest()){await leaveSettings();return}
- choice=next;
- if(cart.length&&!confirmed){openPanel('discard');return}
+async function revokeStaff(message=''){
+ if(revoking)return;revoking=true;busy=true;
+ screen='gate';forceLock=true;cart=[];station='';ready=true;panel='';orders={};render();
+ try{await stopStaff()}catch{}
+ finally{revoking=false;busy=false;openPanel();if(message)flash(message)}
+}
+async function lockDeviceAuthorized(){
+ if(!allowed||busy||!online)return;
+ if(staff()||kitchenOnly){await revokeStaff();return}
  busy=true;render();
  try{
-  if(!TEST){
-   // Write only this pad. Do not disconnect another device at the same table.
-   if(next==='kitchen')await api.remove(sref('devices/'+uid));
-   else await api.set(sref('devices/'+uid),next);
-  }
+  await verifyStaff();
+  if(assignment)await api.remove(sref('devices/'+uid));
   if(offStock){offStock();offStock=null}
-  cart=[];choice='';pin='';tab='open';forceLock=false;success=false;window.scrollTo(0,0);
+  assignment='';station='';screen='gate';cart=[];forceLock=true;ready=true;
+  await stopStaff();busy=false;openPanel()
+ }catch{busy=false;await stopStaff().catch(()=>{});openPanel('pin');flash('기기 잠금 권한을 확인해 주세요.')}
+}
+async function changeDevice(next,confirmed=false,authenticated=false){
+ if(!allowed||busy||!online||pending)return;
+ if(next!=='kitchen'&&(!valid(next)||kitchenOnly))return;
+ if(next===station&&guest()){await leaveSettings();return}
+ if(next==='kitchen'&&staff()){await leaveSettings();return}
+ choice=next;
+ if(cart.length&&!confirmed){openPanel('discard');return}
+ if(!authenticated){askAccount(next);return}
+ busy=true;render();
+ try{
+  await verifyStaff();
+  // Server rules require an authorized staff UID even though local PIN passed.
   if(next==='kitchen'){
-   kitchenOnly=true;allowed=false;
-   unwatchStaff.splice(0).forEach(f=>f());assignment='';station='';adminOK=true;screen='kitchen';ready=true;
-   if(!TEST)observeStaff();else demoLoad()
+   if(!kitchenOnly&&assignment)await api.remove(sref('devices/'+uid));
+   await authLib.setPersistence(staffAuth,authLib.browserLocalPersistence);
+   enterKitchen()
   }else{
-   await stopStaff();assignment=next;
-   if(TEST){station=next;save(key('station'),next);screen='menu';demoLoad()}
-   else applyStation();
+   await api.set(sref('devices/'+uid),next);
+   cart=[];choice='';tab='open';forceLock=false;success=false;
+   await stopStaff();assignment=next;applyStation()
   }
   busy=false;openPanel()
- }catch(e){busy=false;openPanel('settings');flash('기기 설정을 확인해 주세요.')}
+ }catch(e){
+  busy=false;staffVerified=false;verifiedUID='';
+  await authLib.signOut(staffAuth).catch(()=>{});
+  askAccount(next);error='관리자 권한과 연결 상태를 확인해 주세요.';render()
+ }
 }
 function demoLoad(){
  catalog=read(key('sold'),{});orders=read(key('orders'),{});ready=true;
@@ -793,6 +900,7 @@ async function updateOrder(op,id,i,prev,expected){
 function back(){
  if(busy)return;
  if(panel==='pin'||panel==='settings'){leaveSettings();return}
+ if(panel==='account'){accountNext=null;openPanel('settings');return}
  openPanel(panel==='discard'?'settings':'')
 }
 async function act(action){
@@ -817,13 +925,13 @@ async function act(action){
  if(panel==='settings'&&allowed){
 
   if(op==='lock'){
-   if(!TEST&&assignment){busy=true;try{await api.remove(sref('devices/'+uid))}catch{busy=false;flash('연결을 확인해 주세요.');return}}
-   if(TEST)save(key('station'),'');await lockDevice();return
+   if(staff()||kitchenOnly){await revokeStaff();return}
+   askAccount('lock');return
   }
   if(op==='assign'||op==='kitchen'){await changeDevice(op==='assign'?k:'kitchen');return}
  }
  if(op==='ok'&&panel==='discard'){await changeDevice(choice,true);return}
- if(!ready)return;
+ if(panel==='account'||!ready)return;
  if(!staff()){
   if(op==='send'&&panel==='review')await send();
   return
