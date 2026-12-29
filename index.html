@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#F4F7F6">
+<title>쉬어가; 놀다가 · 세미콜론(;)을 찾아라!</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2363f6b1'/%3E%3Cpath d='M13 5h7v7h-7zM13 16h7v7h-2v3h-4v2h-4v-3h4v-3h-1z' fill='%23111520'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css?v=9">
+</head>
+<body>
+<main aria-label="쉬어가; 놀다가">
+<svg xmlns="http://www.w3.org/2000/svg" id="scene" aria-label="주문 화면" width="100%"></svg>
+<section id="booth" hidden aria-label="주문 도구">
+  <div id="orderDim" aria-hidden="true"></div>
+  <div id="orderRail">
+    <button type="button" id="orderHandle" aria-expanded="false" aria-controls="orderPane" aria-label="음료 주문 열기" title="음료 주문 열기">
+      <span id="orderBadge" hidden></span>
+      <svg aria-hidden="true" class="lineIcon edgeArrow" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+      <svg aria-hidden="true" class="lineIcon drinkIcon" viewBox="0 0 24 24"><path d="M3 7h18M5 7l2 14h10l2-14M12 7l2-5h5M7 12h10"/></svg>
+      <span>주문</span>
+    </button>
+    <aside id="orderPane" aria-labelledby="orderTitle" aria-hidden="true" inert>
+      <header id="orderHeading">
+        <h2 id="orderTitle">음료 주문</h2>
+        <button id="orderClose" aria-label="주문창 닫기"><svg class="lineIcon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+      </header>
+      <div id="orderList" tabindex="0" aria-label="음료 선택"></div>
+      <footer id="orderCheckout">
+        <div class="summary">총 주문 수량 <span class="limit">최대 12잔</span><span id="orderAmount" aria-live="polite"><b>0</b>잔</span></div>
+        <p id="boothNote" hidden role="status"></p>
+        <button id="orderReview" disabled>주문하기</button>
+      </footer>
+      <button id="stationButton" type="button" title="관리자 설정">
+        <svg class="lineIcon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14l3 7H2L5 5ZM4 12v7m16-7v7M9 12v4m6-4v4"/></svg>
+        <span id="stationName"></span><span class="practice" hidden>연습 모드</span>
+        <svg class="lineIcon gear" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="m9.5 2-.6 2.6-2.3 1.3-2.5-.7-2.3 4 2 1.9v2l-2 1.9 2.3 4 2.5-.7 2.3 1.3.6 2.4h5l.6-2.4 2.3-1.3 2.5.7 2.3-4-2-1.9v-2l2-1.9-2.3-4-2.5.7-2.3-1.3-.6-2.6z"/></svg>
+      </button>
+    </aside>
+  </div>
+</section>
+<div id="live" role="status" aria-live="polite"></div>
+</main>
+<noscript>브라우저에서 자바스크립트를 켜 주세요.</noscript>
+<script>
+ if(location.protocol==='file:'||location.protocol==='content:'){
+   location.replace('../RestPlay-Game.html'+(document.body.dataset.locked?'#admin':''));
+ }
+ </script>
+<script src="./config.js?v=9"></script>
+<script src="./app.js?v=9"></script>
+</body>
+</html>
